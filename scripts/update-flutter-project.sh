@@ -555,25 +555,11 @@ create_backup() {
 apply_template_files() {
     log_section "Applying Template Files"
     
-    # Files to copy from template
-    local template_files=(
-        ".devcontainer"
-        ".vscode"
-        ".gitignore"
-        "scripts"
-    )
-    
-    # .env.base is already in .devcontainer from template copy - no need to copy to root
-    # Create .env in .devcontainer if it doesn't exist (after template files are copied)
-    # This ensures we use the updated template's .env.base with dynamic user configuration
-    
-    for file in "${template_files[@]}"; do
-        if [ -e "$TEMPLATE_DIR/$file" ]; then
-            cp -r "$TEMPLATE_DIR/$file" .
-            log_info "Copied: $file"
-        fi
-    done
-    
+    "$SCRIPT_DIR/copy-flutter-template.sh" "$TEMPLATE_DIR" || return 1
+    if [[ -d "$TEMPLATE_DIR/scripts" ]]; then
+        cp -R "$TEMPLATE_DIR/scripts" . || return 1
+    fi
+
     # Create temporary updated .env file with current user values for comparison
     local temp_env="/tmp/env-update-$(date +%s)"
     cp ".devcontainer/.env.base" "$temp_env"
@@ -585,7 +571,9 @@ apply_template_files() {
     
     # Detect project-specific configuration
     local compose_project_name="flutter"
-    if [[ "$PROJECT_PATH" == *"/dartwingers/"* ]] || [[ "$(basename "$(dirname "$PROJECT_PATH")")" == "dartwingers" ]]; then
+    if [[ -f .devcontainer/compose.dartwing.yaml ]]; then
+        compose_project_name="dartwing-$(basename "$PROJECT_PATH")"
+    elif [[ "$PROJECT_PATH" == *"/dartwingers/"* ]] || [[ "$(basename "$(dirname "$PROJECT_PATH")")" == "dartwingers" ]]; then
         compose_project_name="dartwingers"
     fi
     

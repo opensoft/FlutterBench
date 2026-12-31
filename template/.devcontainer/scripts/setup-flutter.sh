@@ -1,7 +1,7 @@
 #!/bin/bash
 # ===========================================
 # Flutter DevContainer Setup Script
-# Version: 1.0.0
+# Version: 1.1.0
 # ===========================================
 # This script runs on container creation to set up the Flutter development environment
 
@@ -13,7 +13,6 @@ echo "========================================"
 
 # Colors for output
 GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
@@ -46,6 +45,10 @@ flutter config --enable-web
 echo ""
 echo "Downloading Flutter dependencies..."
 flutter precache
+
+if [[ -f pubspec.yaml ]]; then
+    flutter pub get
+fi
 
 # Check Dart version
 echo ""
