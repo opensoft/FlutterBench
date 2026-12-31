@@ -83,6 +83,8 @@ flutterBench/
 
 ## 🚀 Getting Started
 
+See [Generating Flutter and Dartwing projects](docs/generating-flutter-projects.md) for the optional .NET API, prerequisites and validation.
+
 ### Option 1: Automated Setup (Recommended)
 
 **Best for**: New projects, standardized setup, quick start
@@ -92,10 +94,10 @@ flutterBench/
 cd /path/to/workBenches/devBenches/flutterBench/scripts
 
 # Create new Flutter project with DevContainer
-./new-flutter-project.sh my-flutter-app
+./new-flutter-project.sh my_flutter_app
 
 # Or specify custom target directory  
-./new-flutter-project.sh my-flutter-app ~/projects/special-projects
+./new-flutter-project.sh my_flutter_app ~/projects/special-projects
 ```
 
 **What it does automatically:**

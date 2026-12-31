@@ -391,6 +391,12 @@ main() {
     # Return to project directory for post-processing
     cd "$PROJECT_PATH"
     
+    # The base updater preserves the tracked variant and the project's own API.
+    if [[ -f .devcontainer/compose.dartwing.yaml ]]; then
+        log_success "Preserved the Dartwing service. Check http://service:5000/health from the app."
+        return 0
+    fi
+
     # Apply Dartwing-specific customizations
     apply_dartwing_customizations
     

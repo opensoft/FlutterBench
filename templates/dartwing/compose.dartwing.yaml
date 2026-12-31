@@ -1,0 +1,50 @@
+# Version: 1.0.0
+# Template: dartwing-api-1.0.0
+# Paths resolve relative to the base file in the generated .devcontainer.
+services:
+  app:
+    environment:
+      SERVICE_API_URL: http://service:5000
+    networks:
+      - api
+    depends_on:
+      service:
+        condition: service_healthy
+
+  service:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    init: true
+    user: "${USER_UID:-1000}:${USER_GID:-1000}"
+    environment:
+      HOME: /tmp
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      ASPNETCORE_URLS: http://+:5000
+    working_dir: /src
+    volumes:
+      - type: bind
+        source: ../service
+        target: /src
+        bind:
+          create_host_path: false
+    networks:
+      - api
+    command: ["dotnet", "run", "--project", "Dartwing.csproj", "--no-launch-profile"]
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/5000
+          printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r protocol status rest <&3
+          [[ "$$status" == 200 ]]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 45s
+
+networks:
+  api:
+    internal: true

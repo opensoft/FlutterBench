@@ -1,119 +1,52 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Version: 2.1.0
+set -eo pipefail
 
-PROJECT_NAME=$1
-TARGET_DIR=$2
-
-# Validate project name is provided
-if [ -z "$PROJECT_NAME" ]; then
-    echo "Usage: ./new-flutter-project.sh <project-name> [target-directory]"
-    echo "Examples:"
-    echo "  ./new-flutter-project.sh myapp                    # Creates ~/projects/myapp"
-    echo "  ./new-flutter-project.sh myapp ../../Dartwingers  # Creates ../../Dartwingers/myapp"
-    echo ""
-    echo "This script will:"
-    echo "  1. Create a new Flutter project using 'flutter create'"
-    echo "  2. Copy DevContainer and VS Code configurations"
-    echo "  3. Replace PROJECT_NAME placeholders with your project name"
-    echo "  4. Set up Docker configuration for shared ADB infrastructure"
-    echo ""
+fail() {
+    printf 'Project creation failed. %s\n' "$*" >&2
     exit 1
-fi
+}
 
-# If no target directory specified, default to ~/projects/<project-name>
-if [ -z "$TARGET_DIR" ]; then
-    TARGET_DIR="$HOME/projects"
-    PROJECT_PATH="$TARGET_DIR/$PROJECT_NAME"
-    
-    # Check if project already exists
-    if [ -d "$PROJECT_PATH" ]; then
-        echo "❌ Error: Project already exists at $PROJECT_PATH"
-        echo "Please choose a different project name or remove the existing project."
-        exit 1
-    fi
-    
-    # Create the target directory if it doesn't exist
-    if [ ! -d "$TARGET_DIR" ]; then
-        echo "📁 Creating projects directory: $TARGET_DIR"
-        mkdir -p "$TARGET_DIR"
-    fi
-else
-    PROJECT_PATH="$TARGET_DIR/$PROJECT_NAME"
-    
-    # Check if project already exists in specified directory
-    if [ -d "$PROJECT_PATH" ]; then
-        echo "❌ Error: Project already exists at $PROJECT_PATH"
-        echo "Please choose a different project name or remove the existing project."
-        exit 1
-    fi
+PROJECT_NAME=${1:-}
+TARGET_DIR=${2:-}
+variant=${3:-flutter}
+if (( $# > 3 )) || [[ -z "$PROJECT_NAME" || ( "$variant" != flutter && "$variant" != --dartwing ) ]]; then
+    fail "Usage: new-flutter-project.sh <project-name> [target-directory]"
 fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ "$PROJECT_NAME" =~ ^[a-z][a-z0-9_]*$ ]] || fail "Use a lowercase Flutter package name."
+unset CDPATH
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TEMPLATE_DIR="$SCRIPT_DIR/../template"
-CONFIG_SCRIPT="$SCRIPT_DIR/../../../scripts/workbench-config.sh"
+DARTWING_DIR="$SCRIPT_DIR/../templates/dartwing"
 METADATA_HELPER="$SCRIPT_DIR/../../../scripts/metadata-helper.sh"
 
-# Load metadata helper functions
-if [ -f "$METADATA_HELPER" ]; then
-    source "$METADATA_HELPER"
-else
-    echo "⚠️  Warning: Metadata helper not found at $METADATA_HELPER"
-    echo "   Project will be created without metadata."
+command -v flutter >/dev/null || fail "Flutter is required."
+if [[ -z "$TARGET_DIR" ]]; then
+    TARGET_DIR="${HOME:?}/projects"
+    if [[ "$variant" == --dartwing ]]; then
+        TARGET_DIR+=/dartwingers
+    fi
+    mkdir -p -- "$TARGET_DIR" || fail "Cannot create $TARGET_DIR"
 fi
+cd -- "$TARGET_DIR" || fail "Cannot enter $TARGET_DIR"
+TARGET_DIR=$(pwd -P)
+PROJECT_PATH="$TARGET_DIR/$PROJECT_NAME"
 
-# Validate template directory exists
-if [ ! -d "$TEMPLATE_DIR" ]; then
-    echo "❌ Error: Template directory not found at $TEMPLATE_DIR"
-    echo "Please ensure the template directory exists."
-    exit 1
+# Reserve a new directory exclusively, including against dangling symlinks.
+mkdir -- "$PROJECT_NAME" || fail "Cannot reserve $PROJECT_PATH"
+cd -- "$PROJECT_NAME" || fail "Cannot enter $PROJECT_PATH"
+[[ "$(pwd -P)" == "$PROJECT_PATH" ]] || fail "Unexpected project path."
+flutter create --project-name "$PROJECT_NAME" . || fail "flutter create failed"
+[[ -f pubspec.yaml ]] || fail "Flutter did not create pubspec.yaml."
+
+if [[ "$variant" == --dartwing ]]; then
+    mkdir .devcontainer service
+    cp "$DARTWING_DIR/compose.dartwing.yaml" .devcontainer/
+    cp "$DARTWING_DIR"/service/{Program.cs,Dartwing.csproj,.gitignore} service/
 fi
+"$SCRIPT_DIR/copy-flutter-template.sh" "$TEMPLATE_DIR"
 
-# Validate target directory exists (only if explicitly provided)
-if [ ! -z "$2" ] && [ ! -d "$TARGET_DIR" ]; then
-    echo "❌ Error: Target directory $TARGET_DIR does not exist"
-    echo "Please create the directory first or use a valid path."
-    exit 1
-fi
-
-# Check if Flutter is available
-if ! command -v flutter &> /dev/null; then
-    echo "❌ Error: Flutter command not found"
-    echo "Please install Flutter or run this script from within a Flutter container."
-    exit 1
-fi
-
-echo "📦 Creating Flutter project: $PROJECT_NAME"
-echo "📍 Project path: $PROJECT_PATH"
-
-# Create Flutter project
-cd "$TARGET_DIR"
-if ! flutter create "$PROJECT_NAME"; then
-    echo "❌ Error: Failed to create Flutter project"
-    exit 1
-fi
-
-cd "$PROJECT_NAME"
-
-# Copy template files
-echo "📋 Copying DevContainer configuration..."
-cp -r "$TEMPLATE_DIR/.devcontainer" .
-cp -r "$TEMPLATE_DIR/.vscode" .
-cp "$TEMPLATE_DIR/.gitignore" .
-
-# Copy and setup environment files
-echo "⚙️  Setting up environment configuration..."
-# Create .env in .devcontainer folder from .env.base
-cp "$TEMPLATE_DIR/.devcontainer/.env.base" .devcontainer/.env
-
-# Note: Skip copying template README.md as DEVCONTAINER_README.md
-# The devcontainer documentation is already available in .devcontainer/docs/
-
-# Replace placeholders in .env
-echo "🔧 Configuring project environment..."
-
-# Get current user UID and GID for proper file permissions
-CURRENT_UID=$(id -u)
-CURRENT_GID=$(id -g)
-CURRENT_USER=$(whoami)
+CURRENT_USER=$(id -un)
 
 # Prompt user for ADB infrastructure stack preference
 echo ""
@@ -133,17 +66,15 @@ elif [[ "$(basename "$TARGET_DIR")" == "dartwingers" ]]; then
 else
     DEFAULT_STACK="flutter"
 fi
-# Always default ADB to infrastructure for centralized management
-DEFAULT_ADB_STACK="infrastructure"
 
 while true; do
-    read -p "Choose ADB stack (1-4, or press Enter for auto-detect): " stack_choice
-    
+    read -r -p "Choose ADB stack (1-4, or press Enter for auto-detect): " stack_choice || stack_choice=4
+
     # Default to auto-detect if no choice
     if [ -z "$stack_choice" ]; then
         stack_choice=4
     fi
-    
+
     case $stack_choice in
         1)
             COMPOSE_PROJECT_NAME="flutter"
@@ -175,152 +106,48 @@ while true; do
     esac
 done
 
-# Replace PROJECT_NAME, user settings, and stack naming in .devcontainer/.env
-if [[ "$OSTYPE" == "darwin"* ]]; then
-    # macOS
-    sed -i '' "s/PROJECT_NAME=myproject/PROJECT_NAME=$PROJECT_NAME/g" .devcontainer/.env
-    sed -i '' "s/USER_UID=1000/USER_UID=$CURRENT_UID/g" .devcontainer/.env
-    sed -i '' "s/USER_GID=1000/USER_GID=$CURRENT_GID/g" .devcontainer/.env
-    sed -i '' "s/COMPOSE_PROJECT_NAME=flutter/COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME/g" .devcontainer/.env
-else
-    # Linux
-    sed -i "s/PROJECT_NAME=myproject/PROJECT_NAME=$PROJECT_NAME/g" .devcontainer/.env
-    sed -i "s/USER_UID=1000/USER_UID=$CURRENT_UID/g" .devcontainer/.env
-    sed -i "s/USER_GID=1000/USER_GID=$CURRENT_GID/g" .devcontainer/.env
-    sed -i "s/COMPOSE_PROJECT_NAME=flutter/COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME/g" .devcontainer/.env
+if [[ "$variant" == --dartwing ]]; then
+    # A separate Compose project also isolates the service DNS name.
+    COMPOSE_PROJECT_NAME="dartwing-$PROJECT_NAME"
 fi
 
-# Add ADB infrastructure project name to .env file
-echo "" >> .devcontainer/.env
-echo "# ADB Infrastructure Configuration" >> .devcontainer/.env
-echo "ADB_INFRASTRUCTURE_PROJECT_NAME=$ADB_INFRASTRUCTURE_PROJECT_NAME" >> .devcontainer/.env
+bash .devcontainer/scripts/prepare-environment.sh "$COMPOSE_PROJECT_NAME" "$ADB_INFRASTRUCTURE_PROJECT_NAME"
 
-# Replace PROJECT_NAME placeholder in devcontainer.json
-echo "🔧 Updating devcontainer display name..."
-if [[ "$OSTYPE" == "darwin"* ]]; then
-    # macOS
-    sed -i '' "s/PROJECT_NAME Flutter Dev/${PROJECT_NAME} Flutter Dev/g" .devcontainer/devcontainer.json
-else
-    # Linux
-    sed -i "s/PROJECT_NAME Flutter Dev/${PROJECT_NAME} Flutter Dev/g" .devcontainer/devcontainer.json
+# Keep optional shared tooling, without copying repository metadata.
+SPECKIT_SOURCE="$SCRIPT_DIR/../../../../specKit"
+if [[ -d "$SPECKIT_SOURCE" ]]; then
+    shopt -s dotglob nullglob
+    for path in "$SPECKIT_SOURCE"/*; do
+        case "${path##*/}" in
+            .git|.devcontainer|.env|.vscode|.gitignore|service) continue ;;
+        esac
+        cp -R "$path" .
+    done
+    shopt -u dotglob nullglob
 fi
 
-echo "✓ Environment configuration created in .devcontainer/.env"
-
-# Note: devcontainer.json no longer needs PROJECT_NAME replacement since it uses .env
-
-# Get dynamic infrastructure path using workbench configuration
-if [ -f "$CONFIG_SCRIPT" ]; then
-    INFRA_PATH=$("$CONFIG_SCRIPT" --get-infrastructure-path "$PROJECT_PATH" 2>/dev/null)
-    if [ $? -ne 0 ] || [ -z "$INFRA_PATH" ]; then
-        echo "⚠️  Warning: Could not determine infrastructure path from workbench config"
-        echo "   Using fallback path: ../../infrastructure/mobile/android/adb/scripts/start-adb-if-needed.sh"
-        INFRA_PATH="../../infrastructure/mobile/android/adb/scripts/start-adb-if-needed.sh"
-    fi
-else
-    echo "⚠️  Warning: Workbench configuration not found"
-    echo "   Run: $CONFIG_SCRIPT --setup"
-    echo "   Using fallback path: ../../infrastructure/mobile/android/adb/scripts/start-adb-if-needed.sh"
-    INFRA_PATH="../../infrastructure/mobile/android/adb/scripts/start-adb-if-needed.sh"
+if [[ -f "$METADATA_HELPER" ]]; then
+    # shellcheck source=/dev/null
+    source "$METADATA_HELPER"
 fi
-
-# Validate infrastructure path exists (relative to project)
-if [ ! -f "$INFRA_PATH" ]; then
-    echo "⚠️  Warning: Infrastructure script not found at $INFRA_PATH"
-    echo "   You may need to:"
-    echo "   1. Run: $CONFIG_SCRIPT --setup"
-    echo "   2. Ensure infrastructure is installed in your projects root"
-    echo "   3. Manually adjust path in .devcontainer/devcontainer.json"
+if command -v initialize_project_metadata >/dev/null; then
+    initialize_project_metadata "$PROJECT_PATH" "flutterBench" "devBenches" || fail "Metadata initialization failed."
 else
-    echo "✅ Infrastructure validated: $INFRA_PATH"
+    printf 'bench_category=devBenches\nbench_type=flutterBench\ncreated_date=%s\ncreated_by_user=%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$CURRENT_USER" > .workbench
 fi
-
-# Copy specKit from workBenches
-echo "📋 Copying specKit for spec-driven development..."
-WORKBENCHES_DIR="$(dirname "$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")")"
-SPECKIT_SOURCE="$WORKBENCHES_DIR/specKit"
-
-if [ -d "$SPECKIT_SOURCE" ]; then
-    # Copy specKit contents (excluding .git)
-    cp -r "$SPECKIT_SOURCE"/* .
-    cp -r "$SPECKIT_SOURCE"/.[^.]* . 2>/dev/null || true  # Copy hidden files, ignore errors
-    
-    # Remove git-related files if they were copied
-    rm -rf .git 2>/dev/null || true
-    
-    echo "✓ specKit copied successfully"
-else
-    echo "⚠️  Warning: specKit not found at $SPECKIT_SOURCE"
-    echo "   Run setup-workbenches.sh to install specKit"
-fi
-
-# Create .gitignore additions for Docker
-echo "" >> .gitignore
-echo "# DevContainer" >> .gitignore
-echo ".devcontainer/.env" >> .gitignore
-echo ".devcontainer/docker-compose.override.yml" >> .gitignore
-
-# Initialize project metadata
-echo "📊 Initializing project metadata..."
-if command -v initialize_project_metadata >/dev/null 2>&1; then
-    if initialize_project_metadata "$PROJECT_PATH" "flutterBench" "devBenches"; then
-        echo "✅ Project metadata initialized successfully"
+if [[ "$variant" == --dartwing ]]; then
+    if [[ -f .workbench-metadata.json ]]; then
+        jq '.project_info += {project_variant:"dartwing", multi_service:true, services:["app","service"]}
+            | .dartwing_config = {has_dotnet_service:true, docker_compose_override:true,
+              service_communication:"http://service:5000", exposed_ports:["8080"]}' \
+            .workbench-metadata.json > .workbench-metadata.json.new
+        mv .workbench-metadata.json.new .workbench-metadata.json
     else
-        echo "⚠️  Warning: Failed to initialize project metadata"
+        printf 'project_variant=dartwing\nmulti_service=true\nhas_dotnet_service=true\n' >> .workbench
     fi
-else
-    echo "⚠️  Warning: Metadata helper functions not available"
-    echo "   Creating basic .workbench file..."
-    cat > .workbench <<EOF
-# WorkBench Project Metadata
-bench_category=devBenches
-bench_type=flutterBench
-created_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-created_by_user=$(whoami)
-EOF
-    echo "✅ Basic metadata file created"
+    echo "Dartwing API health check from the app container: http://service:5000/health"
 fi
 
-echo ""
-echo "✅ Project created successfully: $PROJECT_PATH"
-echo ""
-echo "📝 Next steps:"
-echo "   1. cd $PROJECT_PATH"
-echo "   2. code ."
-echo "   3. When prompted, click 'Reopen in Container'"
-echo "   4. Wait for container build (first time: ~5-10 minutes)"
-echo "   5. Container will automatically:"
-echo "      - Start shared ADB infrastructure"
-echo "      - Run 'flutter pub get'"
-echo "      - Run 'flutter doctor'"
-echo "      - Check ADB device connection"
-echo ""
-echo "🔧 Configuration summary:"
-echo "   - Container name: ${PROJECT_NAME}_app"
-echo "   - Stack name: $COMPOSE_PROJECT_NAME"
-echo "   - ADB infrastructure stack: $ADB_INFRASTRUCTURE_PROJECT_NAME"
-echo "   - Network: dartnet (shared)"
-echo "   - ADB server: shared-adb-server:5037"
-echo "   - Infrastructure path: $INFRA_PATH"
-echo "   - User UID/GID: $CURRENT_UID:$CURRENT_GID"
-echo "   - Environment file: .devcontainer/.env (customized from .devcontainer/.env.base)"
-echo ""
-echo "⚙️  Environment configuration:"
-echo "   - PROJECT_NAME=$PROJECT_NAME (in .devcontainer/.env)"
-echo "   - COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME (in .devcontainer/.env)"
-echo "   - ADB_INFRASTRUCTURE_PROJECT_NAME=$ADB_INFRASTRUCTURE_PROJECT_NAME (in .devcontainer/.env)"
-echo "   - USER_UID=$CURRENT_UID (in .devcontainer/.env)"
-echo "   - USER_GID=$CURRENT_GID (in .devcontainer/.env)"
-echo "   - FLUTTER_VERSION=3.44.4 (in .devcontainer/.env)"
-echo ""
-echo "📝 Quick start:"
-echo "   1. Review and customize .devcontainer/.env file if needed"
-echo "   2. cd $PROJECT_PATH"
-echo "   3. code ."
-echo "   4. When prompted, click 'Reopen in Container'"
-echo ""
-echo "📚 For detailed information, see: .devcontainer/docs/DEVCONTAINER_README.md"
-echo "📚 For environment variables, see: .devcontainer/.env.base"
-echo "📚 For spec-driven development, see: README.md and spec-driven.md"
-echo ""
-echo "🎯 Happy Flutter Development with Spec-Driven Development!"
+printf 'Project created successfully: %s\nCompose project: %s\n' "$PROJECT_PATH" "$COMPOSE_PROJECT_NAME"
+echo "Review .devcontainer/.env, ensure the shared ADB network is available, then reopen in the Dev Container."
