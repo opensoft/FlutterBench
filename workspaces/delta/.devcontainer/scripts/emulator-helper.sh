@@ -156,6 +156,7 @@ case "$1" in
         echo "ADB service logs (last 50 lines):"
         echo "Press Ctrl+C to exit log viewing..."
         docker logs adb_service --tail 50 -f 2>/dev/null || echo "Cannot read ADB service logs"
+        ;;
         
     "status")
         echo "Checking emulator connection status..."
