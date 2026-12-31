@@ -73,7 +73,8 @@ fi
 
     def test_ordinary_project_excludes_machine_settings(self):
         for name in [".devcontainer/.env", ".devcontainer/docker-compose.override.yml",
-                     ".devcontainer/adb-service/.env", ".vscode/launch.json", ".vscode/settings.json"]:
+                     ".devcontainer/adb-service/.env", ".devcontainer/scripts/private.sh",
+                     ".vscode/launch.json", ".vscode/settings.json"]:
             (self.repo / "template" / name).write_text("private sentinel")
         self.generate("example")
         project = self.home / "projects/example"
@@ -81,6 +82,7 @@ fi
         self.assertNotIn("sentinel", (project / ".devcontainer/.env").read_text())
         self.assertFalse((project / ".devcontainer/docker-compose.override.yml").exists())
         self.assertFalse((project / ".devcontainer/adb-service/.env").exists())
+        self.assertFalse((project / ".devcontainer/scripts/private.sh").exists())
         self.assertFalse((project / ".vscode/launch.json").exists())
         self.assertFalse((project / ".vscode/settings.json").exists())
 
@@ -158,6 +160,38 @@ configure_env_file
             self.assertEqual(source.read_text(), "// user code")
             networks.append(model["networks"]["api"]["name"])
         self.assertNotEqual(*networks)
+
+    def test_template_copy_rejects_links_before_writing(self):
+        project = self.home / "existing"
+        config = project / ".devcontainer"
+        config.mkdir(parents=True)
+        external = self.home / "external"
+        external.mkdir()
+        sentinel = external / "setup-flutter.sh"
+        sentinel.write_text("preserve me")
+        target = config / "scripts"
+        template = self.repo / "template"
+        helper = self.repo / "scripts/copy-flutter-template.sh"
+
+        def check_refusal():
+            result = subprocess.run([helper, template], cwd=project, env=self.env,
+                                    capture_output=True, timeout=8)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(sentinel.read_text(), "preserve me")
+            self.assertFalse((project / ".gitignore").exists())
+
+        target.symlink_to(external, target_is_directory=True)
+        check_refusal()
+        target.unlink()
+        target.mkdir()
+        link = target / sentinel.name
+        link.symlink_to(sentinel)
+        check_refusal()
+        link.unlink()
+        source = template / ".devcontainer/scripts/setup-flutter.sh"
+        source.unlink()
+        source.symlink_to(sentinel)
+        check_refusal()
 
     def test_relative_target_with_spaces(self):
         dest = self.home / "custom parent"

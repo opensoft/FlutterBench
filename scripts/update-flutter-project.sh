@@ -571,9 +571,6 @@ apply_template_files() {
     log_section "Applying Template Files"
     
     "$SCRIPT_DIR/copy-flutter-template.sh" "$TEMPLATE_DIR" || return 1
-    if [[ -d "$TEMPLATE_DIR/scripts" ]]; then
-        cp -R "$TEMPLATE_DIR/scripts" . || return 1
-    fi
 
     # Create temporary updated .env file with current user values for comparison
     local temp_env
