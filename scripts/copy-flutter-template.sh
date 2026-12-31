@@ -6,21 +6,22 @@ src=${1:?Expected the Flutter template directory}
 mkdir -p .devcontainer .vscode
 cp "$src/.gitignore" .
 cp "$src"/.vscode/{extensions,tasks}.json .vscode/
-for item in .env.base .env.example Dockerfile android-sdk-option-a.dockerfile \
-    devcontainer.json docker-compose.yml docker-compose-with-adb.yml README.md \
-    adb-service assets docs scripts; do
-    cp -R "$src/.devcontainer/$item" .devcontainer/
-done
+base="$src/.devcontainer"
+mkdir -p .devcontainer/{adb-service,assets,docs,scripts}
+cp "$base"/{.env.base,.env.example,Dockerfile,android-sdk-option-a.dockerfile} .devcontainer/
+cp "$base"/{devcontainer.json,docker-compose.yml,docker-compose-with-adb.yml,README.md} .devcontainer/
+cp "$base"/adb-service/{Dockerfile,adb-service-start.sh} .devcontainer/adb-service/
+cp "$base"/assets/claude-logo.svg .devcontainer/assets/
+cp "$base"/docs/*.md .devcontainer/docs/
+cp "$base"/scripts/*.{sh,ps1,md} .devcontainer/scripts/
 
-# Keep an existing project's override active when refreshing the template.
-config=.devcontainer/devcontainer.json
-if [[ -f .devcontainer/compose.dartwing.yaml ]]; then
-    overlay=compose.dartwing.yaml
-elif [[ -f .devcontainer/docker-compose.override.yml ]]; then
-    overlay=docker-compose.override.yml
-else
-    exit 0
+# Never make a committed config depend on a personal, ignored file.
+if [[ -f .devcontainer/docker-compose.override.yml ]]; then
+    echo "Kept your local override. Supply it explicitly with docker compose -f when needed." >&2
 fi
+[[ -f .devcontainer/compose.dartwing.yaml ]] || exit 0
+config=.devcontainer/devcontainer.json
+overlay=compose.dartwing.yaml
 temp=$(mktemp "$config.XXXXXXXX")
 trap 'rm -f -- "$temp"' EXIT
 sed "s/\\[\"docker-compose.yml\"\\]/[\"docker-compose.yml\", \"$overlay\"]/" \

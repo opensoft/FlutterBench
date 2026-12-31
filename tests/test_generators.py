@@ -24,6 +24,7 @@ class GeneratorTests(unittest.TestCase):
                         LOG=str(self.log), DOCKER_HOST="unix:///dev/null")
         tracked = subprocess.check_output(
             ["git", "-C", str(ROOT), "ls-files", "-z", "scripts/new-*-project.sh", "scripts/copy-flutter-template.sh",
+             "scripts/update-flutter-project.sh",
              "template", "templates/dartwing"]).decode().split("\0")
         for name in filter(None, tracked):
             dst = self.repo / name
@@ -72,13 +73,14 @@ fi
 
     def test_ordinary_project_excludes_machine_settings(self):
         for name in [".devcontainer/.env", ".devcontainer/docker-compose.override.yml",
-                     ".vscode/launch.json", ".vscode/settings.json"]:
+                     ".devcontainer/adb-service/.env", ".vscode/launch.json", ".vscode/settings.json"]:
             (self.repo / "template" / name).write_text("private sentinel")
         self.generate("example")
         project = self.home / "projects/example"
         self.assertEqual(set(self.render(project)["services"]), {"app"})
         self.assertNotIn("sentinel", (project / ".devcontainer/.env").read_text())
         self.assertFalse((project / ".devcontainer/docker-compose.override.yml").exists())
+        self.assertFalse((project / ".devcontainer/adb-service/.env").exists())
         self.assertFalse((project / ".vscode/launch.json").exists())
         self.assertFalse((project / ".vscode/settings.json").exists())
 
@@ -106,15 +108,56 @@ fi
                 self.assertTrue((project / "service" / src).is_file())
         self.assertNotEqual(models[0]["networks"]["api"]["name"], models[1]["networks"]["api"]["name"])
 
-    def test_refresh_preserves_service_source_and_configuration(self):
-        self.generate("api", variant="dartwing")
-        project = self.home / "projects/dartwingers/api"
-        source = project / "service/Program.cs"
-        source.write_text("// user code")
-        subprocess.run([self.repo / "scripts/copy-flutter-template.sh", self.repo / "template"],
-                       cwd=project, env=self.env, check=True)
-        self.assertIn("service", self.render(project)["services"])
-        self.assertEqual(source.read_text(), "// user code")
+    def test_initialize_missing_environment_and_keep_custom_values(self):
+        names = []
+        for name in ("demo_one", "demo_two"):
+            self.generate(name, variant="dartwing")
+            project = self.home / "projects/dartwingers" / name
+            config = project / ".devcontainer"
+            local = config / ".env"
+            local.unlink()
+            doc = json.loads("\n".join(line for line in (config / "devcontainer.json").read_text().splitlines()
+                                       if not line.lstrip().startswith("//")))
+            init = [arg.replace("${localWorkspaceFolder}", str(project)) for arg in doc["initializeCommand"]]
+            subprocess.run(init, env=self.env, cwd=self.caller, check=True)
+            model = self.render(project)
+            self.assertEqual(model["name"], "dartwing-" + name)
+            self.assertEqual(model["services"]["app"]["build"]["args"]["USER_NAME"],
+                             subprocess.check_output(["id", "-un"], text=True).strip())
+            names.append(model["networks"]["api"]["name"])
+            local.write_text("CUSTOM=1\n")
+            subprocess.run(init, env=self.env, cwd=self.caller, check=True)
+            self.assertEqual(local.read_text(), "CUSTOM=1\n")
+        self.assertNotEqual(*names)
+
+    def test_refresh_keeps_isolation_with_recommended_changes(self):
+        networks = []
+        for name in ("demo", "appdemo"):
+            self.generate(name, variant="dartwing")
+            project = self.home / "projects/dartwingers" / name
+            source = project / "service/Program.cs"
+            source.write_text("// user code")
+            config = project / ".devcontainer"
+            override = config / "docker-compose.override.yml"
+            override.write_text("private sentinel")
+            updater = self.repo / "scripts/update-flutter-project.sh"
+            # Run the real template and environment phases without the Git/PR workflow.
+            command = """
+source "$1" "$PWD"
+apply_template_files
+sed -i 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=old/' .devcontainer/.env
+configure_env_file
+"""
+            subprocess.run(["bash", "-c", command, "test", str(updater)], input="1\n1\n",
+                           capture_output=True, text=True, cwd=project, env=self.env, check=True, timeout=15)
+            self.assertEqual(override.read_text(), "private sentinel")
+            override.unlink()
+            model = self.render(project)
+            self.assertIn("service", model["services"])
+            self.assertEqual(model["name"], "dartwing-" + name)
+            self.assertEqual(source.read_text(), "// user code")
+            networks.append(model["networks"]["api"]["name"])
+        self.assertNotEqual(*networks)
 
     def test_relative_target_with_spaces(self):
         dest = self.home / "custom parent"

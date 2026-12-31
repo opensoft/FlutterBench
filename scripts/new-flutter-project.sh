@@ -46,8 +46,6 @@ if [[ "$variant" == --dartwing ]]; then
 fi
 "$SCRIPT_DIR/copy-flutter-template.sh" "$TEMPLATE_DIR"
 
-CURRENT_UID=$(id -u)
-CURRENT_GID=$(id -g)
 CURRENT_USER=$(id -un)
 
 # Prompt user for ADB infrastructure stack preference
@@ -113,17 +111,7 @@ if [[ "$variant" == --dartwing ]]; then
     COMPOSE_PROJECT_NAME="dartwing-$PROJECT_NAME"
 fi
 
-# Compose does not execute shell substitutions in env files.
-awk -v project="$PROJECT_NAME" -v stack="$COMPOSE_PROJECT_NAME" \
-    -v adb="$ADB_INFRASTRUCTURE_PROJECT_NAME" -v user="$CURRENT_USER" \
-    -v uid="$CURRENT_UID" -v gid="$CURRENT_GID" '
-    /^PROJECT_NAME=/ { print "PROJECT_NAME=" project; next }
-    /^COMPOSE_PROJECT_NAME=/ { print "COMPOSE_PROJECT_NAME=" stack; next }
-    /^ADB_INFRASTRUCTURE_PROJECT_NAME=/ { print "ADB_INFRASTRUCTURE_PROJECT_NAME=" adb; next }
-    /^USER_UID=/ { print "USER_UID=" uid; next }
-    /^USER_GID=/ { print "USER_GID=" gid; next }
-    { gsub(/\$\(whoami\)/, user); print }
-' .devcontainer/.env.base > .devcontainer/.env
+bash .devcontainer/scripts/prepare-environment.sh "$COMPOSE_PROJECT_NAME" "$ADB_INFRASTRUCTURE_PROJECT_NAME"
 
 # Keep optional shared tooling, without copying repository metadata.
 SPECKIT_SOURCE="$SCRIPT_DIR/../../../../specKit"

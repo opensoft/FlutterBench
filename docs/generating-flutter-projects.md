@@ -9,6 +9,8 @@ Use `scripts/new-flutter-project.sh <name> [directory]` for a Flutter app or `sc
 - The setup hook runs `flutter pub get` when the workspace has a `pubspec.yaml`. The SDK setup also supports empty workspaces.
 - Dartwing opts into a separate tracked Compose file. The app joins both the shared ADB network and its own project network. The API joins only the latter. No API ports are published on the host.
 
+Opening a fresh checkout creates a local `.devcontainer/.env` before Compose runs. Existing settings are preserved. A refresh leaves a personal `docker-compose.override.yml` on disk and excludes it from the tracked Dev Container file list. For a local Compose invocation, pass that override last with `-f` after the base and any Dartwing configuration.
+
 ## Checking a Dartwing service
 
 Open the generated project in its Dev Container. Compose starts the .NET 10 project in `service/` and waits for a successful HTTP health check before starting the app. From the app container, `curl -fsS http://service:5000/health` should return `ok`. The app receives the service base URL in `SERVICE_API_URL`. This address is for container-to-container traffic. A device or browser needs a separately configured route.

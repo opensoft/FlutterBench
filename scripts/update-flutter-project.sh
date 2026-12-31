@@ -552,7 +552,22 @@ create_backup() {
     log_success "Backup created: $BACKUP_DIR"
 }
 
+compose_project_name_for_update() {
+    if [[ -f .devcontainer/compose.dartwing.yaml ]]; then
+        printf 'dartwing-%s\n' "$PROJECT_NAME"
+    elif [[ "$PROJECT_PATH" == *"/dartwingers/"* ]] || [[ "$(basename "$(dirname "$PROJECT_PATH")")" == dartwingers ]]; then
+        echo dartwingers
+    else
+        echo flutter
+    fi
+}
+
 apply_template_files() {
+    if [[ -f .devcontainer/compose.dartwing.yaml ]]; then
+        # Keep the full package name, including any app or service prefix.
+        PROJECT_NAME=$(basename "$PWD" | tr '[:upper:]' '[:lower:]')
+        [[ "$PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 1
+    fi
     log_section "Applying Template Files"
     
     "$SCRIPT_DIR/copy-flutter-template.sh" "$TEMPLATE_DIR" || return 1
@@ -561,7 +576,8 @@ apply_template_files() {
     fi
 
     # Create temporary updated .env file with current user values for comparison
-    local temp_env="/tmp/env-update-$(date +%s)"
+    local temp_env
+    temp_env=$(mktemp "${TMPDIR:-/tmp}/env-update.XXXXXXXX")
     cp ".devcontainer/.env.base" "$temp_env"
     
     # Apply current user configuration to temp file
@@ -569,14 +585,9 @@ apply_template_files() {
     local current_gid=$(id -g)
     local current_user=$(whoami)
     
-    # Detect project-specific configuration
-    local compose_project_name="flutter"
-    if [[ -f .devcontainer/compose.dartwing.yaml ]]; then
-        compose_project_name="dartwing-$(basename "$PROJECT_PATH")"
-    elif [[ "$PROJECT_PATH" == *"/dartwingers/"* ]] || [[ "$(basename "$(dirname "$PROJECT_PATH")")" == "dartwingers" ]]; then
-        compose_project_name="dartwingers"
-    fi
-    
+    local compose_project_name
+    compose_project_name=$(compose_project_name_for_update)
+
     # Replace dynamic shell commands with concrete values in temp file
     if [[ "$OSTYPE" == "darwin"* ]]; then
         # macOS
@@ -767,21 +778,10 @@ analyze_env_changes() {
     local current_gid=$(id -g)
     local current_user=$(whoami)
     
-    # Detect compose project name based on project path
-    local new_compose_project_name="flutter"
-    # Always recommend infrastructure stack for ADB, regardless of project type
+    local new_compose_project_name
+    new_compose_project_name=$(compose_project_name_for_update)
     local new_adb_infrastructure_name="infrastructure"
-    
-    # Check if the project path contains 'dartwingers' anywhere
-    if [[ "$PROJECT_PATH" == *"/dartwingers/"* ]]; then
-        new_compose_project_name="dartwingers"
-        # Still recommend infrastructure for ADB even in dartwingers projects
-    # Also check immediate parent for backward compatibility
-    elif [[ "$(basename "$(dirname "$PROJECT_PATH")")" == "dartwingers" ]]; then
-        new_compose_project_name="dartwingers"
-        # Still recommend infrastructure for ADB even in dartwingers projects
-    fi
-    
+
     # Get current values from .devcontainer/.env
     local current_project_name=$(get_env_value ".devcontainer/.env" "PROJECT_NAME")
     local current_uid_env=$(get_env_value ".devcontainer/.env" "USER_UID")
@@ -993,9 +993,9 @@ apply_env_updates() {
         case $update in
             "PROJECT_NAME")
                 if [[ "$OSTYPE" == "darwin"* ]]; then
-                    sed -i '' "s/PROJECT_NAME=.*/PROJECT_NAME=$DETECTED_PROJECT_NAME/g" .devcontainer/.env
+                    sed -i '' "s/^PROJECT_NAME=.*/PROJECT_NAME=$DETECTED_PROJECT_NAME/" .devcontainer/.env
                 else
-                    sed -i "s/PROJECT_NAME=.*/PROJECT_NAME=$DETECTED_PROJECT_NAME/g" .devcontainer/.env
+                    sed -i "s/^PROJECT_NAME=.*/PROJECT_NAME=$DETECTED_PROJECT_NAME/" .devcontainer/.env
                 fi
                 updates_applied+=("PROJECT_NAME=$DETECTED_PROJECT_NAME")
                 ;;
@@ -1865,5 +1865,6 @@ main() {
 # Script Execution
 # ====================================
 
-# Run main function
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
